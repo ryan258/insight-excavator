@@ -1,4 +1,25 @@
-.PHONY: test backup restore-check
+.PHONY: app test backup restore-check history history-preview history-older history-older-preview history-openrouter
+.DEFAULT_GOAL := test
+
+# The ordinary history commands stay local. Provider use is separately explicit.
+history-preview:
+	@python3 history.py
+
+history:
+	@python3 history.py --import-only
+
+history-older-preview:
+	@python3 history.py --archives
+
+history-older:
+	@python3 history.py --archives --import-only
+
+history-openrouter:
+	@python3 history.py --dig 6
+
+# Streamlit front end (needs: python3 -m venv .venv && .venv/bin/pip install streamlit)
+app:
+	@.venv/bin/streamlit run app.py
 
 # every test_*.py is a plain script that exits non-zero on failure; no network, no API key
 test:
@@ -11,7 +32,7 @@ test:
 backup:
 	@out="$(HOME)/idea-digger-backup-$$(date +%F).tgz"; \
 	vault=$$(python3 -c "import json,os;print(os.path.expanduser(json.load(open('config.json'))['vault']))" 2>/dev/null); \
-	files=""; for f in sources import-seen.log import-technique.log retag-commerce.log digs.jsonl config.json "$$vault"; do \
+	files=""; for f in sources raw import-seen.log import-technique.log retag-commerce.log digs.jsonl config.json "$$vault"; do \
 	  [ -n "$$f" ] && [ -e "$$f" ] && files="$$files $$f"; done; \
 	tar czf "$$out" $$files 2>/dev/null && echo "wrote $$out"
 
