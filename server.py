@@ -236,12 +236,15 @@ def load_source(name):
     meta = dict(
         line.split(": ", 1) for line in head.splitlines() if ": " in line
     )
-    return {
+    source = {
         "file": Path(name).name,
         "tag": meta.get("tag", "other"),
         "label": meta.get("label", "untitled"),
         "text": text,
     }
+    if meta.get("local_only") == "true":
+        source["local_only"] = True
+    return source
 
 
 def set_tag(name, tag):
@@ -273,7 +276,8 @@ def by_tag():
                 s = load_source(f.name)
             except NoSuchSource:
                 continue    # deleted between the glob and the read
-            groups.setdefault(s["tag"], []).append(s)
+            if not s.get("local_only"):
+                groups.setdefault(s["tag"], []).append(s)
         _groups.update(sig=sig, val=groups)
     return _groups["val"]
 
@@ -316,9 +320,12 @@ def pick_third(exclude_tags):
 
 # ---------- the digging loop ----------
 
-def dig(a, b, trail=None):
+def dig(a, b, trail=None, raw=None):
     """Connect, then judge-and-rewrite up to 3 rounds. `trail`, if given, collects
-    each round's score (None when unparseable) for the ledger."""
+    each round's score (None when unparseable) for the ledger; `raw` collects the
+    judge's score before the grounding cap, to measure what the cap changes."""
+    if a.get("local_only") or b.get("local_only"):
+        raise NotReady("This chat history is local-only; ordinary provider digs are disabled.")
     t0 = time.monotonic()
     insight = ai(
         "Find a non-obvious connection between these two things. The connection "
@@ -333,11 +340,20 @@ def dig(a, b, trail=None):
             break   # out of time: return the best insight seen so far
         judge = ai(
             "Score this insight 1 to 10 on novelty. If it scores below 7, "
-            "explain why it's obvious, then generate a deeper replacement.\n\n"
+            "explain why it's obvious, then generate a deeper replacement. "
+            "Also check grounding: every factual claim about THING 1 or THING 2 must "
+            "be stated or directly implied by that thing's text below. Concepts the "
+            "insight invented and attributed to a source are ungrounded.\n\n"
             "Reply in exactly this format:\n"
             "SCORE: <number>\n"
-            "WHY: <one line, or NONE if 7+>\n"
-            "REPLACEMENT: <the deeper replacement insight, or NONE if 7+>\n\n"
+            "GROUNDED: <YES or NO>\n"
+            "UNSUPPORTED: <the invented claims, or NONE>\n"
+            "WHY: <one line, or NONE if 7+ and grounded>\n"
+            "REPLACEMENT: <the deeper replacement insight, built only from claims "
+            "the two texts support, or NONE only if it scores 7+ AND is grounded; "
+            "an ungrounded insight always gets a replacement>\n\n"
+            f"THING 1 ({a['label']}):\n{clip(a['text'])}\n\n"
+            f"THING 2 ({b['label']}):\n{clip(b['text'])}\n\n"
             f"INSIGHT:\n{insight}"
         )
         m = re.match(r"\d+", field(judge, "SCORE") or "")
@@ -345,6 +361,12 @@ def dig(a, b, trail=None):
         # number; shown as unscored rather than faked
         n = int(m.group()) if m else None
         score = n if n is not None and 1 <= n <= 10 else None
+        if raw is not None:
+            raw.append(score)   # the judge's own number, before the grounding cap
+        # ponytail: an insight that invents what a source says never scores 7+, so it
+        # is rewritten; a missing GROUNDED line (old format) is not penalized
+        if score is not None and score > 6 and re.match(r"no\b", field(judge, "GROUNDED") or "", re.I):
+            score = 6
         if trail is not None:
             trail.append(score)
         # a rewrite can score worse than what it replaced, so the loop returns the
@@ -536,9 +558,9 @@ def grade_dig(dig_id, grade, why=""):
 def logged_dig(a, b, kind, sources, pair, tags, files, parent=None):
     """dig() plus its ledger row (rounds, models, tokens, cost, seconds). Returns the row.
     A ledger write failure is reported in the terminal, never at the cost of the insight."""
-    _tl.calls, trail, t0 = [], [], time.monotonic()
+    _tl.calls, trail, raw, t0 = [], [], [], time.monotonic()
     try:
-        insight, score = dig(a, b, trail)
+        insight, score = dig(a, b, trail, raw)
         calls = _tl.calls
     finally:
         _tl.calls = None
@@ -547,7 +569,7 @@ def logged_dig(a, b, kind, sources, pair, tags, files, parent=None):
         "dig": uuid.uuid4().hex[:12], "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "kind": kind, "parent": parent, "pair": pair, "tags": tags, "files": files,
         "sources": sources, "insight": insight, "score": score, "rounds": trail,
-        "models": sorted({c["model"] for c in calls}), "calls": len(calls),
+        "raw_rounds": raw, "models": sorted({c["model"] for c in calls}), "calls": len(calls),
         "tokens_in": sum(c["in"] or 0 for c in calls),
         "tokens_out": sum(c["out"] or 0 for c in calls),
         "cost": round(sum(costs), 6) if costs else None,
@@ -659,6 +681,8 @@ class Handler(BaseHTTPRequestHandler):
                 if parent is not None and not (isinstance(parent, str) and DIG_ID.fullmatch(parent)):
                     raise BadRequest("dig must be a dig id")
                 prev = ledger_state()[0].get(parent, {})
+                if prev.get("local_only"):
+                    raise NotReady("This history candidate is local-only; review it in Codex.")
                 row = logged_dig(
                     seed, c, "chain",
                     [{"tag": "insight", "label": "previous insight"}, brief(c)],
@@ -668,19 +692,29 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"insight": row["insight"], "score": row["score"],
                             "dig": row["dig"], "source": brief(c), "tags": TAGS})
             elif self.path == "/api/filter":
+                dig_id = body.get("dig")
+                if dig_id is not None and not (isinstance(dig_id, str) and DIG_ID.fullmatch(dig_id)):
+                    raise BadRequest("dig must be a dig id")
+                if ledger_state()[0].get(dig_id, {}).get("local_only"):
+                    raise NotReady("This history candidate is local-only; review it in Codex.")
                 self._json({"gates": run_filter(need(body, "insight"))})
             elif self.path == "/api/keep":
                 dig_id = body.get("dig")
                 why = clean_why(body.get("why", ""))
                 p = keep(need(body, "insight"), body.get("score"), need(body, "pair"),
                          body.get("tags", []), body.get("files", []), dig_id)
+                result = {"ok": True, "note": p.name}
                 if dig_id:
                     try:
                         ledger_add({"dig": dig_id, "grade": "keep", "why": why, "note": p.name,
                                     "ts": time.strftime("%Y-%m-%dT%H:%M:%S")})
                     except OSError:
                         traceback.print_exc()
-                self._json({"ok": True, "note": p.name})
+                        result.update(grade_saved=False, warning=(
+                            f"Note saved as {p.name}, but its Keep grade and reason were not recorded. "
+                            "Do not save another copy; check the server terminal."
+                        ))
+                self._json(result)
             elif self.path == "/api/grade":
                 grade_dig(need(body, "dig"), need(body, "grade"), body.get("why", ""))
                 self._json({"ok": True, **ledger_stats()})

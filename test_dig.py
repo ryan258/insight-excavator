@@ -50,6 +50,30 @@ def test_dig():
     script("first", judge(6, "second"), judge(6, "third"), judge(6))
     assert server.dig(A, B) == ("first", 6)
 
+    # an ungrounded insight is capped at 6 even when the judge calls it novel, so it is
+    # rewritten; the judge also sees both source texts
+    seen = script("first", "SCORE: 9\nGROUNDED: NO\nUNSUPPORTED: x\nWHY: x\nREPLACEMENT: second",
+                  "SCORE: 8\nGROUNDED: YES\nUNSUPPORTED: NONE\nWHY: NONE\nREPLACEMENT: NONE")
+    assert server.dig(A, B) == ("second", 8)
+    assert "alpha" in seen[1] and "beta" in seen[1]
+    # the prompt must not let a 9-scoring ungrounded insight answer REPLACEMENT: NONE,
+    # which would stop the loop on the very insight the cap distrusts
+    assert "an ungrounded insight always gets a replacement" in seen[1]
+
+    # `raw` keeps the judge's own scores; `trail` keeps the capped ones
+    script("first", "SCORE: 9\nGROUNDED: NO\nREPLACEMENT: second",
+           "SCORE: 8\nGROUNDED: YES\nREPLACEMENT: NONE")
+    trail, raw = [], []
+    server.dig(A, B, trail, raw)
+    assert trail == [6, 8] and raw == [9, 8], (trail, raw)
+
+    # "NONE"/"NOT SURE" are not a NO: only a word-initial "no" caps the score
+    for g in ("NONE", "NOT SURE", "YES"):
+        script("first", f"SCORE: 9\nGROUNDED: {g}\nREPLACEMENT: NONE")
+        assert server.dig(A, B) == ("first", 9), g
+    script("first", "SCORE: 9\nGROUNDED: No.\nREPLACEMENT: NONE")
+    assert server.dig(A, B) == ("first", 6)
+
     # no usable replacement: stop instead of re-scoring the same text (2 calls, not 4)
     seen = script("first", judge(5, "NONE"))
     assert server.dig(A, B) == ("first", 5) and len(seen) == 2
@@ -164,6 +188,7 @@ def test_logged_dig_and_ledger(tmp):
     row = server.logged_dig(A, B, "pair", [], "a × b", ["essays", "commerce"], ["x.txt", "y.txt"])
     assert row["calls"] == 2 and row["tokens_in"] == 20 and row["tokens_out"] == 10, row
     assert row["cost"] == 1.0 and row["rounds"] == [8] and row["models"] == ["m"], row
+    assert row["raw_rounds"] == [8], row
     assert server._tl.calls is None, "per-request call log must be cleared"
     assert server.ledger_state()[0][row["dig"]]["insight"] == "ins"
 

@@ -142,8 +142,8 @@ function busy(v) {
     const b = $(id);
     if (b) b.disabled = v;
   }
-  // an already-graded insight must not be graded twice
-  if (!v && current && current.graded)
+  // A saved note must not be duplicated, even if its grade could not be stored.
+  if (!v && current && (current.graded || current.keptNote))
     for (const id of ['why', 'keep', 'maybe', 'skip']) if ($(id)) $(id).disabled = true;
 }
 
@@ -247,9 +247,12 @@ async function doKeep() {
     const d = await api('/api/keep', {insight: current.insight, score: current.score,
                                       pair: current.pair, tags: current.tags,
                                       files: current.files, dig: current.dig, why: $('why').value});
-    current.graded = true;
-    $('keep').textContent = 'Kept ✓';
+    current.keptNote = d.note;
+    current.graded = d.grade_saved !== false;
+    $('keep').textContent = d.grade_saved === false ? 'Note saved; grade not recorded' : 'Kept ✓';
     $('keep').title = d.note;
+    if (d.grade_saved === false)
+      toast(d.warning || 'Note saved, but its Keep grade and reason were not recorded.');
     refreshStats();
   } catch (e) { toast(e.message); }
   busy(false);
@@ -297,7 +300,7 @@ async function doFilter() {
   busy(true);
   extra.replaceChildren(el('p', 'muted', 'Filtering…'));
   try {
-    const d = await api('/api/filter', {insight: current.insight});
+    const d = await api('/api/filter', {insight: current.insight, dig: current.dig});
     extra.replaceChildren();
     for (const g of d.gates) {
       const div = el('div', 'gate');

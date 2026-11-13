@@ -7,6 +7,8 @@ No network and no model — server.ai is replaced with a scripted stub, and
 SOURCES/vault point at a temp dir.
 """
 import json
+import contextlib
+import io
 import os
 import tempfile
 import threading
@@ -14,6 +16,7 @@ import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ.setdefault("OPENROUTER_API_KEY", "test-key")
 import server  # noqa: E402
@@ -200,6 +203,33 @@ def main(tmp):
         status, st = get(base, "/api/stats")
         assert st["keep"] == 1 and st["maybe"] == 1 and st["graded"] == 2, st
         assert server.ledger_state()[1][ch2["dig"]]["why"] == "usable premise"
+        assert set(k2) == {"ok", "note"}, "ordinary Keep response must remain unchanged"
+
+        # A note survives a grade-write failure, but that is not a saved grade.
+        grades_before = server.ledger_state()[1]
+        notes_before = set((tmp / "vault").glob("*.md"))
+        stderr = io.StringIO()
+        with patch.object(server, "ledger_add", side_effect=OSError("synthetic ledger write failure")), \
+                contextlib.redirect_stderr(stderr):
+            status, partial = post(base, "/api/keep", {
+                "insight": "Retained despite grade failure.", "score": 8, "pair": "a × b",
+                "tags": ["essays"], "files": [a["file"], b["file"]],
+                "dig": dug["dig"], "why": "Preserve this reason if storage works.",
+            })
+        assert status == 200 and partial["ok"] is True, partial
+        assert partial.get("grade_saved") is False, partial
+        assert "not recorded" in partial.get("warning", ""), partial
+        assert partial["note"] in partial["warning"], partial
+        saved_note = tmp / "vault" / partial["note"]
+        assert saved_note.exists() and saved_note not in notes_before
+        assert len(set((tmp / "vault").glob("*.md")) - notes_before) == 1
+        saved_text = saved_note.read_text()
+        assert "Retained despite grade failure." in saved_text
+        assert f"sources: [{a['file']}, {b['file']}]" in saved_text
+        assert server.ledger_state()[1] == grades_before, "prior human grades must remain unchanged"
+        assert get(base, "/api/stats")[1] == st, "failed grade must not change counters"
+        assert "synthetic ledger write failure" in stderr.getvalue()
+
         lines = server.LEDGER.read_text().splitlines()
         server.LEDGER.write_text("\n".join(lines) + '\n{"torn": ')   # a kill mid-append
         assert get(base, "/api/stats")[1]["digs"] == 3, "a torn last line must not break the ledger"
