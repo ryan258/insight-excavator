@@ -27,11 +27,11 @@ Idea Digger is built on three convictions:
 ## Architecture
 
 ```
-index.html  ──fetch──▶  server.py  ──HTTPS──▶  OpenRouter  ──▶  model
-    ▲                       │
- one page,             stdlib only,
- vanilla JS            reads/writes ▼
-              sources/*.txt   config.json   <vault>/*.md
+index.html / app.py  ──▶  server.py  ──HTTPS──▶  OpenRouter  ──▶  model
+       ▲                        │
+  vanilla JS /             stdlib only,
+   Streamlit               reads/writes ▼
+                  sources/*.txt   config.json   <vault>/*.md
 ```
 
 Three files, one folder. Everything on disk is human-readable text.
@@ -39,7 +39,8 @@ Three files, one folder. Everything on disk is human-readable text.
 | Piece | Role |
 |---|---|
 | `server.py` | The whole backend: `ThreadingHTTPServer` on `127.0.0.1:8420`, flat route table in `do_POST`, one OpenRouter call site (`ai()`) |
-| `index.html` | The whole frontend: vanilla JS, no build step, DOM-node rendering (no `innerHTML` for dynamic values — model output is untrusted) |
+| `index.html` | The default frontend: vanilla JS, no build step, DOM-node rendering (no `innerHTML` for dynamic values — model output is untrusted) |
+| `app.py` | Streamlit frontend (`make app`): direct Python interface using `server.py` domain functions with keyboard shortcuts and source retagging |
 | `config.json` | Local and gitignored (`config.example.json` is the tracked default). `model`, `vault` (the folder notes are written into, not the vault root; its parent must exist), and optional `cheap_model`, `temperature`, `data_collection` |
 | `digs.jsonl` | The dig ledger, append-only: a row per dig, a row per grade |
 | `sources/*.txt` | The corpus |
@@ -111,7 +112,9 @@ label: Constraint-driven system design
 Header is `key: value` lines; `\n---\n` separates header from body. Files made by
 `import.py` are named `chatgpt-<id>.txt` / `claude-<id>.txt` and carry four more
 headers — `source`, `date`, `conv`, `title` — the only route back to the original
-chat. Nothing in the app rewrites them except the `tag:` line. The seven legal
+chat. Snapshots created by `history.py` carry `local_only: true` and are excluded
+from `by_tag()` and protected from provider digs. Nothing in the app rewrites headers
+except the `tag:` line. The seven legal
 tags: `content-topics`, `brand-frameworks`, `creative-projects`, `essays`,
 `ai-practice`, `commerce`, `other`. Tags are a closed set on purpose — the dig loop needs
 *categories to cross*, and a folksonomy would fragment into one-member tags. The
@@ -169,9 +172,9 @@ serves the page.
 | `/api/retag` | `{file, tag}` | `{ok}` | Rewrites only the `tag:` line, so imported provenance headers survive; tag must be in the closed set |
 | `/api/pick` | `{}` | `{a, b, tags}` (a, b each `{file, tag, label}`) | Two sources from two different tags; 409 if fewer than 2 tags populated |
 | `/api/insight` | `{a, b}` (filenames) | `{insight, score, dig}` | Runs the full dig loop (below) and appends a ledger row; `dig` is its id |
-| `/api/chain` | `{insight, exclude, dig?}` | `{insight, score, dig, source, tags}` | Picks a source from a tag *not* in `exclude`, digs the insight text against it |
-| `/api/filter` | `{insight}` | `{gates: [{gate, verdict, why}]}` | Three-gate check, one AI call |
-| `/api/keep` | `{insight, score?, pair, tags?, files?, dig?, why?}` | `{ok, note}` | Writes one note into the vault; `note` is the filename. `score` is an int 1–10 or null; `tags` come from the closed set; `files` are source filenames; `dig` (a dig id) is written to the frontmatter and records a `keep` grade carrying `why` (one line, 200 chars) |
+| `/api/chain` | `{insight, exclude, dig?}` | `{insight, score, dig, source, tags}` | Picks a source from a tag *not* in `exclude`, digs the insight text against it; 409 `NotReady` if the parent dig is `local_only` |
+| `/api/filter` | `{insight, dig?}` | `{gates: [{gate, verdict, why}]}` | Three-gate check, one AI call; 409 `NotReady` if the dig is `local_only` |
+| `/api/keep` | `{insight, score?, pair, tags?, files?, dig?, why?}` | `{ok, note, grade_saved?, warning?}` | Writes one note into the vault; `note` is the filename. `score` is an int 1–10 or null; `tags` come from the closed set; `files` are source filenames; `dig` (a dig id) is written to the frontmatter and records a `keep` grade carrying `why` (one line, 200 chars). If the ledger write fails, the note is still saved, returning `grade_saved: false` and a warning |
 | `/api/grade` | `{dig, grade: "maybe"\|"skip", why?}` | `{ok, digs, graded, keep, maybe, skip, target}` | Appends a grade row. The latest grade per dig counts; `keep` is recorded by `/api/keep` |
 | `GET /api/stats` | — | `{digs, graded, keep, maybe, skip, target}` | Read off the ledger; `target` is the 30-graded-digs gate |
 | `GET /api/last` | — | `{dig, grade}` | The newest dig row and its grade (null if ungraded); the page restores it after a refresh |
@@ -205,8 +208,9 @@ premise. Do not give a surface-level answer."
         ▼
 JUDGE:  "Score this insight 1–10 on novelty. If below 7, explain
         why it's obvious, then generate a deeper replacement."
+        Also: GROUNDED YES/NO against both source texts.
         │
-   score ≥ 7? ──yes──▶ show insight + score
+   score ≥ 7 and grounded? ──yes──▶ show insight + score
         │no
         ▼
 swap in the replacement, judge again   (max 3 judge rounds)
@@ -217,8 +221,15 @@ return the BEST-scoring insight seen (ties: the earlier one)
 
 Mechanics worth knowing:
 
-- **The judge sees only the insight**, not the sources. It scores novelty as a
-  reader would — which is the point; your audience won't see the sources either.
+- **The judge sees the insight and both source texts** (each clipped to `CLIP`).
+  It scores novelty, and separately answers `GROUNDED: YES|NO` — whether every claim
+  about a source is stated or implied by that source's text. An ungrounded insight is
+  capped at 6, so it is rewritten instead of accepted; the prompt tells the judge an
+  ungrounded insight always gets a `REPLACEMENT`. A missing `GROUNDED` line is not
+  penalized. The ledger keeps both `rounds` (capped) and `raw_rounds` (the judge's own
+  number), so the cap's effect can be measured. Before this check (to 2026-10-25) 32% of
+  digs finished at 7+; afterwards 2.4% did, with the first version of the prompt, which
+  let a high-scoring ungrounded insight answer `NONE`. Re-measure with `raw_rounds`.
 - **The replacement is judged before it's trusted.** On the final round the loop
   breaks *before* accepting an unscored replacement, so the score shown always
   belongs to the insight shown.
@@ -255,7 +266,8 @@ the brand thesis, not quality.
 
 `digs.jsonl` has two kinds of line. A **dig row** (has `insight`) holds `dig` (12-hex id),
 `ts`, `kind` (`pair`/`chain`), `parent`, `pair`, `tags`, `files`, `sources` (what the card
-shows), `insight`, `score`, `rounds` (each judge round's score), `models`, `calls`,
+shows), `insight`, `score`, `rounds` (each judge round's score, after the grounding cap),
+`raw_rounds` (the judge's score before the cap), `models`, `calls`,
 `tokens_in`, `tokens_out`, `cost` (null when the provider reports none), `seconds`. A
 **grade row** (has `grade`) holds `dig`, `grade` (`keep`/`maybe`/`skip`), `why`, `ts`. The
 latest grade per dig wins. A torn last line from a kill mid-append is skipped on read.

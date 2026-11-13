@@ -22,6 +22,9 @@ stage produces something you actually publish or build.
 ```sh
 export OPENROUTER_API_KEY=sk-or-...
 python3 server.py        # → http://localhost:8420
+
+# Or run the Streamlit front end:
+make app                 # → http://localhost:8501
 ```
 
 Before a real session, check `config.json`'s `model` is a strong one — it runs the
@@ -51,7 +54,9 @@ half-formed content angle, an essay draft, a good paragraph from an old chat.
 A corpus of 15–20 well-spread sources is where digging starts getting interesting.
 (Phase 2 bulk-imported the chat-history exports for exactly this reason — the corpus
 is now ~2,000 sources. Almost all of them are model-paraphrased chat, so paste your
-own writing in too: hand-written sources are the ones the tool was built around.)
+own writing in too: hand-written sources are the ones the tool was built around. For
+local Codex chats, use `make history-preview` or `make history` to import local
+whitelisted sessions safely with `local_only: true` protection.)
 
 ## 2. DIG — in sessions, not single pulls
 
@@ -65,11 +70,17 @@ passing. Reasons:
   on purpose. Spend that moment guessing the connection yourself — when the model's
   answer beats your guess, that's a real find; when your guess beats the model's,
   write yours down (paste it back in as a source!).
+- **Grounding is enforced.** The novelty judge inspects both source texts and validates
+  `GROUNDED: YES/NO`. If any factual claim is invented, the score is capped at 6 to
+  trigger another rewrite, preventing hallucinated connections from masquerading as 7+ wins.
 - Respect the score, loosely. A 7 means "cleared the novelty bar," not "good for
   you." An 8 that doesn't fit your work loses to a 7 that does. The score filters
   the obvious; *you* filter the useful.
 - A low score after three judge rounds means that pair has no deep connection
   today. Move on — that's the system working, not failing.
+- **Batch excavation:** For automated mining runs across sources with quarter era gaps,
+  `python3 excavate.py 20` drives digs and three-gate filters headlessly, writing markdown
+  reports to `raw/`.
 
 ## 3. KEEP — ruthlessly, immediately
 

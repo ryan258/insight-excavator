@@ -4,8 +4,8 @@ A local web app that finds non-obvious, usable connections across everything you
 made — brand frameworks, creative projects, content topics, essays. Paste sources in,
 hit **Dig**, get a novelty-scored insight from two sources that don't normally touch.
 
-No database. No dependencies. The app is two files — `server.py` and
-`index.html` — plus a folder of plain text.
+No database. No dependencies for the default web UI. The app is two files — `server.py` and
+`index.html` — plus a folder of plain text. An optional Streamlit front end (`app.py`) is also included.
 
 ## Run it
 
@@ -16,6 +16,12 @@ python3 server.py
 ```
 
 Requires Python 3.9+ (stdlib only). `DIGGER_PORT=9000 python3 server.py` changes the port.
+
+Alternatively, run the Streamlit UI (requires `streamlit` in a `.venv`):
+```sh
+make app
+# → http://localhost:8501
+```
 
 `OPENROUTER_API_KEY` can also live in a `.env` file next to `server.py` (`KEY=value` lines; a
 variable already set in your shell wins). `config.json` is local and gitignored; if it is
@@ -50,18 +56,22 @@ Off by default for that reason.
   is a plain text file in `sources/` with the tag and label at the top.
 - **Dig** — picks two sources from *different* tags, asks the AI for a non-obvious
   connection that produces something usable (essay angle, framework, product idea,
-  story premise), then scores it 1–10 on novelty. Below 7, the AI explains why it's
-  obvious and generates a deeper replacement — up to 3 rounds, and you get the
-  best-scoring version it saw, not just the last. The judge is the same model that
-  wrote the insight, so the score is a **self-rating**, and the card says so. You see
-  only the final insight, its score, and the two sources. Each source's tag is a
-  dropdown on the card: fix a misfiled one the moment you notice it.
+  story premise), then scores it 1–10 on novelty. The judge sees the insight and both
+  source texts; it checks `GROUNDED: YES/NO` against the sources. Any factual claim
+  invented or not supported by the sources caps the novelty score at 6, forcing another
+  rewrite round (up to 3 rounds). You get the best-scoring grounded version seen. The
+  judge is the same model that wrote the insight, so the score is a **self-rating**,
+  and the card says so. The ledger stores both the capped `rounds` and the unconstrained
+  `raw_rounds`. You see only the final insight, its score, and the two sources. Each
+  source's tag is a dropdown on the card: fix a misfiled one the moment you notice it.
 - **Keep** — writes one Obsidian note per insight into your vault, with date, score,
   tags, `sources:` (the filenames in `sources/`, the real route back to the text) and
   `[[wikilinks]]` to the source labels. `vault` in `config.json` is the
   folder the notes are written into — set it to the subfolder you want, not the
   vault root. The wikilinks are to *labels*, which are not notes in the vault, so
-  Obsidian shows them as unresolved; use `sources:` to trace a note.
+  Obsidian shows them as unresolved; use `sources:` to trace a note. Note creation is
+  durable: if appending to `digs.jsonl` encounters an error, the saved note remains
+  intact without duplicating notes or claiming a phantom grade.
 - **Grade** — every dig is written to `digs.jsonl` (pair, rounds, scores, models,
   tokens, cost) whether or not you keep it, so a refresh never loses one: the last
   ungraded dig is restored on load. **Keep**, **Maybe** and **Skip** are the three
@@ -81,7 +91,8 @@ Off by default for that reason.
 | File | What |
 |---|---|
 | `server.py` | The whole backend — stdlib HTTP server + OpenRouter calls |
-| `index.html` | The whole frontend |
+| `index.html` | The default web frontend |
+| `app.py` | Optional Streamlit frontend (`make app`) |
 | `config.json` | Local, gitignored. `model`, `vault` (kept notes folder; its parent must exist), optional `cheap_model`, `temperature`, `data_collection`. `config.example.json` is the tracked default |
 | `digs.jsonl` | The dig ledger: one line per dig and per grade. Gitignored; included in `make backup` |
 | `sources/*.txt` | Your sources (`tag:` / `label:` header, then text) |
@@ -94,6 +105,62 @@ Bulk tools, run from the command line, not part of the web app:
 |---|---|
 | `import.py` | Bulk-import ChatGPT and Claude chat exports into `sources/` (`--chatgpt PATH --claude PATH` to point at the zips) |
 | `retag_commerce.py` | One-off pass that moved existing sources into the `commerce` tag. Finished; kept for `--undo` |
+| `history.py` | Preview/import recent or older archived local Codex chats and mine a bounded batch of connections. Excludes photo restoration and child-agent chats. |
+| `excavate.py` | Batch dig driver across sources with quarter era gaps; saves raw reports with gates to `raw/` |
+
+For recent local chat history, `make history-preview` lists up to 24 chats from
+the last 14 days without saving history or calling a model. `make history` saves
+the selected history **locally with no model requests**, ready for a review in
+this Codex chat. `python3 history.py --record PATH` records locally authored
+candidate JSON after checking its evidence quotes; it makes no provider requests.
+
+For older archives, `make history-older-preview` lists up to 24 available chats
+from `~/.codex/archived_sessions`; `make history-older` imports them locally.
+`python3 history.py --archives --since 2025-12-01 --until 2026-05-31 --import-only`
+narrows the dates. Both flat archive directories and dated session directories
+support `.jsonl` and `.jsonl.zst`. Compressed input is streamed without changing
+the originals, using Python 3.14's standard library or a local `zstd` executable.
+
+The separate `make history-openrouter` command sends selected excerpts to the
+configured OpenRouter model in **at most six requests**, with no automatic
+retries. Use that route only when you deliberately authorize that transfer.
+`python3 history.py --since 2026-10-20 --dig 3` selects an explicit starting date
+and smaller external batch. Local analysis is the ordinary history route.
+
+This reader includes human messages and final assistant answers, labeled
+separately; assistant reports are not human acceptance or verified current state.
+It skips injected instructions, reasoning, tool output, attachments, child-agent
+chats, this mining project's own chats, and photo restoration/retouching/enhancement
+conversations. Continued chats are merged. Older assistant messages without an
+explicit final-answer marker are omitted. Pasted reviews/logs in user messages
+retain that submitting role; it does not establish Ryan's authorship or approval.
+This covers available local Codex JSONL history and compressed archives, not
+cloud ChatGPT/Claude history. App-injected interruption/review wrappers are skipped.
+Imported chat sources carry `local_only: true` and are excluded from the web
+app's ordinary pair picker and provider digs. Local candidates also block the
+web app's Chain and Filter provider actions. The separate external history
+command is the deliberate opt-in route; ordinary history imports remain local.
+
+Full whitelisted message snapshots and raw model responses stay in the ignored
+`raw/history-YYYY-MM-DD/` folder. Selected excerpts, with original file/line
+locations, become immutable `sources/codex-*.txt` snapshots. The older archive
+route uses an `archives/` subfolder. Compressed source line numbers refer to
+the decoded JSONL stream. When the separate
+external route is used, only those excerpts go to OpenRouter. Common credential
+patterns are redacted; that is a heuristic,
+not a guarantee that arbitrary private text contains no secrets.
+Local close readings can supply exact quotes to `source_for(chat, quotes=...)`
+to recover a bounded context window from an otherwise omitted message or middle
+section. Quotes must already occur in the whitelisted messages; they cannot add
+new evidence. These snapshots retain the same local-only protection.
+
+Candidates enter `digs.jsonl` **ungraded and unscored**. Local candidates identify
+their origin as `codex-in-chat`; their cost field counts additional OpenRouter
+usage only and does not measure Codex usage. Their evidence quotes
+must exactly match the supplied message excerpts; this checks quotation fidelity,
+not the truth of their interpretations. Repeated successful source pairs are
+skipped. A failed response is saved locally before validation stops the run.
+`make backup` includes `raw/` as well as sources and the ledger.
 
 Self-checks — no network, no API key needed. Run them all with `make test`, or each
 with `python3 <file>`. CI runs `make test` on every push.
@@ -105,6 +172,8 @@ with `python3 <file>`. CI runs `make test` on every push.
 | `test_http.py` | Every endpoint including grading and the ledger, status codes (400/404/409/502), request bounds, and the cross-origin guard |
 | `test_import.py` | The export parsers and their documented traps |
 | `test_keep.py` | Vault notes and tag-weighted sampling |
+| `test_keep_ui.py` | Headless Node checks of index.html Keep and busy callbacks under normal, partial ledger failure, request failure, and retry |
+| `test_history.py` | History message whitelist, compressed archives, photo exclusions, continuation merging, immutable sources, exact evidence quotes, and pair selection |
 
 **Back up `sources/`.** It is gitignored and cost real API spend to build, and the
 filter is stochastic, so it can't be regenerated identically. `make backup` writes a

@@ -18,9 +18,10 @@ means *ways this could earn*, not things it has earned. No figure here is a fore
 **Three cautions that apply to everything**
 
 1. **Anything you save or dig is sent to OpenRouter and on to the model's provider.**
-   For client or confidential material set `"data_collection": "deny"` in `config.json`
-   and probe the model first, or don't use the tool for that material. A per-source
-   "never send" flag (`F4`) is not built.
+   Local chat sources created with `history.py` carry `local_only: true` (`F4`),
+   keeping them out of provider digs and blocking external chain/filter calls. For
+   other client or confidential material set `"data_collection": "deny"` in `config.json`
+   and probe the model first, or don't use the tool for that material.
 2. **Your corpus is mostly paraphrase.** 99.7% of the 2,047 sources are model-written
    summaries of your chats, and a dig includes one of your six hand-written sources about
    1 time in 110. Where an item says "your voice", paste your own writing in first.

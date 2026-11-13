@@ -232,6 +232,14 @@ refresh, keyboard shortcuts, `cheap_model`, dark mode, wrapping layout, focus ou
 **Left unbuilt on purpose:** streaming progress and
 cancel (a dig can still sit silent for minutes), the rest of Backlog below.
 
+## Grounding, local history & interface expansion ✅ (shipped 2026-10-25 – 2026-10-29)
+
+- **Grounding verification in judge loop (`server.py`, `test_dig.py`):** The judge sees the insight and both clipped source texts. Novelty score is verified with `GROUNDED: YES/NO`. If any claim is ungrounded or invented, the novelty score is capped at 6, forcing another rewrite round. Uncapped judge scores are recorded in `raw_rounds` alongside `rounds` in `digs.jsonl` to measure the cap's effect.
+- **Keep persistence resilience (`server.py`, `index.html`, `test_http.py`, `test_keep_ui.py`):** Note creation in the Obsidian vault is prioritized; if a ledger write fails, the note is preserved and returned with a clear warning, disabling redundant Keep clicks and preventing duplicate note generation without falsely claiming a persisted grade. Fully validated headlessly in Node with `test_keep_ui.py`.
+- **Local Codex chat history mining (`history.py`, `test_history.py`):** Preview, extract, and mine local Codex sessions (`~/.codex/sessions` and `~/.codex/archived_sessions`) without sending raw history to external providers. Implements strict whitelisting (human turns and final assistant answers only), credential redaction, continuation merging, exclusion of photo restoration and child-agent chats, streaming support for zstd-compressed archives, exact quote fidelity checking, and explicit `local_only: true` boundary enforcement blocking unintended provider calls.
+- **Batch excavation runner (`excavate.py`):** Headless driver for `server.py` that selects rich sources across quarter era gaps (`MIN_GAP >= 3`), runs digs and three-gate filters, and saves structured markdown reports to `raw/`.
+- **Streamlit front end (`app.py`, `make app`):** Alternative native Python UI calling `server.py` domain logic directly without HTTP overhead. Supports adding sources, digging, grading, chaining, filtering, inline retagging, and keyboard shortcuts, while enforcing `local_only` protections.
+
 ## Backlog — only after one MAKE cycle
 
 **Gate: 30 graded digs, and one kept insight shipped as a published piece.** The

@@ -103,27 +103,28 @@ PAIR=$(curl -s -X POST localhost:8420/api/pick -d '{}')
 A=$(echo "$PAIR" | python3 -c "import json,sys; print(json.load(sys.stdin)['a']['file'])")
 B=$(echo "$PAIR" | python3 -c "import json,sys; print(json.load(sys.stdin)['b']['file'])")
 curl -s -X POST localhost:8420/api/insight -d "{\"a\": \"$A\", \"b\": \"$B\"}"
-# → {"insight": "...", "score": 8}
+# → {"insight": "...", "score": 8, "dig": "abcdef123456"}
 
 # chain an insight against a third tag family
 curl -s -X POST localhost:8420/api/chain \
   -d '{"insight": "<insight text>", "exclude": ["content-topics", "brand-frameworks"]}'
 
-# three-gate filter
-curl -s -X POST localhost:8420/api/filter -d '{"insight": "<insight text>"}'
+# three-gate filter (optionally passing dig id to enforce local_only checks)
+curl -s -X POST localhost:8420/api/filter -d '{"insight": "<insight text>", "dig": "<dig id>"}'
 
 # keep
 curl -s -X POST localhost:8420/api/keep \
   -d '{"insight": "<text>", "score": 8, "pair": "label A × label B",
-       "tags": ["essays", "commerce"], "files": ["<file A>", "<file B>"]}'
+       "tags": ["essays", "commerce"], "files": ["<file A>", "<file B>"],
+       "dig": "<dig id>", "why": "usable premise"}'
 # score is an int 1-10 or null; tags must come from the closed set; files are optional
-# source filenames and are written to the note's `sources:` frontmatter
+# source filenames and are written to the note's `sources:` frontmatter; dig records grade to ledger
 ```
 
 Errors are real HTTP statuses: 400 for a bad request, 409 when the corpus can't serve
 it yet, 502 when OpenRouter fails — see the status table in `WIKI.md`.
 
-A ten-dig batch session in one line of shell:
+A ten-dig batch session in one line of shell (or use `python3 excavate.py 10` for automated era-gap runs to `raw/`):
 
 ```sh
 for i in $(seq 10); do

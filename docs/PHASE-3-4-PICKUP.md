@@ -6,11 +6,13 @@ Read `roadmap.md` first for the *why*; this file is the *how/where*.
 ## Current architecture (30 seconds)
 
 - `server.py` — stdlib `ThreadingHTTPServer` on port 8420. All logic in one file:
-  `ai(prompt)` is the only OpenRouter call site; `classify`, `dig`, `run_filter`,
-  `keep`, `by_tag`, `pick_pair`, `pick_third` are the whole domain layer.
+  `ai(prompt)` is the only OpenRouter call site; `classify`, `dig` (with grounding checks and ungrounded capping at 6), `run_filter`,
+  `keep` (durable note creation with graceful grade degradation), `by_tag`, `pick_pair`, `pick_third` are the whole domain layer.
   Routes live in `Handler.do_POST` as a flat if/elif chain.
 - `index.html` — one page, vanilla JS, `api(path, body)` helper, `current` object
-  holds the active insight `{insight, score, tags, pair, files, dig, graded}`.
+  holds the active insight `{insight, score, tags, pair, files, dig, graded, keptNote}`.
+- `app.py` — Streamlit front end (`make app`) wrapping `server.py`'s domain layer directly with keyboard shortcuts and inline retagging.
+- `history.py` & `excavate.py` — local Codex session extractor/importer (`local_only: true` provenance boundary) and batch era-gap excavation runner to `raw/`.
 - State on disk only: `sources/*.txt` (tag/label header + text), plus one Obsidian
   note per kept insight in the folder named by `vault` in `config.json`, plus `digs.jsonl`,
   the append-only dig ledger (dig and grade rows; see `WIKI.md`).
