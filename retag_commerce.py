@@ -15,7 +15,6 @@ Resumable and reversible: every verdict is appended to retag-commerce.log and sk
 on re-run, and `--undo` puts every moved file back using the old tag recorded there.
 """
 import argparse
-import os
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor

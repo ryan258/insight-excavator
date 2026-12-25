@@ -15,7 +15,6 @@ import argparse
 import codecs
 import json
 import os
-import re
 import sys
 import threading
 import zipfile
@@ -421,9 +420,8 @@ def main():
                 counts["ERROR"] += 1
                 print(f"  ERROR {conv['src']} {conv['id']}: {str(e)[:120]}")
             return
-        name = ""
         if verdict == "KEEP":
-            name = write_source(args.out, conv, idea, tag, label)
+            write_source(args.out, conv, idea, tag, label)
         with lock:
             counts[verdict] += 1
             log_fp.write(f"{conv['src']} {conv['id']} {verdict}\n")
