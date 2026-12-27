@@ -75,7 +75,7 @@
 <div id="toast" class="error" role="alert"></div>
 <p class="muted hint" id="progress" aria-live="polite"></p>
 <p class="muted hint">Keys: <kbd>D</kbd> dig · <kbd>K</kbd> keep · <kbd>M</kbd> maybe ·
-  <kbd>S</kbd> skip &amp; dig next · <kbd>C</kbd> chain · <kbd>F</kbd> filter ·
+  <kbd>S</kbd> <span id="skipHint">skip &amp; dig next</span> · <kbd>N</kbd> next ungraded · <kbd>C</kbd> chain · <kbd>F</kbd> filter ·
   <kbd>⌘/Ctrl+Enter</kbd> save a source</p>
 
 <h2><label for="text">Add a source</label></h2>
@@ -84,7 +84,10 @@
 <div id="saveResult" aria-live="polite"></div>
 
 <h2>Dig</h2>
-<button id="dig">Dig</button>
+<button id="dig">Dig (model call)</button>
+<button id="blind">Blind review (B)</button>
+<button id="retryKeep" hidden>Retry grade only (K)</button>
+<button id="pile">Next ungraded (N)</button>
 <div id="digResult" aria-live="polite"></div>
 </main>
 
@@ -138,10 +141,12 @@ async function refreshStats() {
 // can't land in a card that has since been replaced
 function busy(v) {
   if (v) toast('');
-  for (const id of ['dig', 'save', 'why', 'keep', 'maybe', 'skip', 'chain', 'filter']) {
+  for (const id of ['dig', 'pile', 'blind', 'retryKeep', 'save', 'why', 'keep', 'maybe', 'skip', 'chain', 'filter']) {
     const b = $(id);
     if (b) b.disabled = v;
   }
+  if (!v && current?.keptNote && !current.graded && $('pile'))
+    for (const id of ['dig', 'pile', 'blind', 'chain', 'filter']) if ($(id)) $(id).disabled = true;
   // A saved note must not be duplicated, even if its grade could not be stored.
   if (!v && current && (current.graded || current.keptNote))
     for (const id of ['why', 'keep', 'maybe', 'skip']) if ($(id)) $(id).disabled = true;
@@ -220,6 +225,8 @@ function showInsight(card, d) {
   // the judge is the same model that wrote the insight, so this is a self-rating
   slot.replaceChildren(el('div', 'score', d.score == null ? 'SELF-RATED NOVELTY — unscored' : `SELF-RATED NOVELTY ${d.score}/10`),
                        el('div', 'insight', d.insight));
+  $('skipHint').textContent = current.fromPile ? 'skip to next saved card' : 'skip & dig next';
+  $('retryKeep').hidden = true;
   const acts = card.querySelector('.acts');
   acts.replaceChildren();
   const why = el('input');
@@ -234,7 +241,9 @@ function showInsight(card, d) {
                                  ['skip', 'Skip (S)', () => doGrade('skip', true)],
                                  ['chain', 'Chain (C)', doChain],
                                  ['filter', 'Filter (F)', doFilter]]) {
-    const b = el('button', '', label);
+    const modelAction = ['chain', 'filter'].includes(id);
+    if (current.local_only && modelAction) continue;
+    const b = el('button', '', modelAction ? label + ' · model call' : label);
     b.id = id;
     b.onclick = fn;
     acts.append(b);
@@ -254,8 +263,13 @@ async function doKeep() {
     if (d.grade_saved === false)
       toast(d.warning || 'Note saved, but its Keep grade and reason were not recorded.');
     refreshStats();
+    if (!current.graded) {
+      rememberReview();
+      $('retryKeep').hidden = false;
+    }
   } catch (e) { toast(e.message); }
   busy(false);
+  if (current.graded && current.fromPile) await doPile();
 }
 
 // maybe / skip are data too: they calibrate the self-rated judge. Skip moves on.
@@ -268,7 +282,9 @@ async function doGrade(grade, next) {
     refreshStats();
   } catch (e) { toast(e.message); }
   busy(false);
-  if (next && current.graded) doDig();
+  // A card from the pile moves on to the next one in the pile. No model call.
+  if (current.graded && current.fromPile) await doPile();
+  else if (next && current.graded) doDig();
 }
 
 async function doChain() {
@@ -279,6 +295,7 @@ async function doChain() {
   extra.replaceChildren(el('p', 'muted', 'Chaining…'));
   try {
     const d = await api('/api/chain', {insight: prev.insight, exclude: prev.tags, dig: prev.dig});
+    try { localStorage.removeItem('reviewCard'); } catch {}
     TAGS = d.tags;
     const tags = [...prev.tags, d.source.tag];
     current = {insight: d.insight, score: d.score, tags,
@@ -317,6 +334,8 @@ async function doDig() {
   busy(true);
   try {
     const p = await api('/api/pick');
+    try { localStorage.removeItem('reviewCard'); } catch {}
+    $('retryKeep').hidden = true;
     TAGS = p.tags;
     const tags = [p.a.tag, p.b.tag]; // shared with current, so a retag mid-dig sticks
     const card = showCard([p.a, p.b], [t => { tags[0] = t; }, t => { tags[1] = t; }]);
@@ -333,6 +352,67 @@ async function doDig() {
 }
 $('dig').onclick = doDig;
 
+// ---------- the pile: digs already paid for that nobody has graded, best first ----------
+function rememberReview() {
+  try {
+    localStorage.setItem('reviewCard', JSON.stringify({card: current.dig, blind: current.blind,
+      note: current.keptNote, why: current.keptNote ? $('why').value : undefined}));
+  } catch { toast('Browser storage unavailable. Keep this tab open to retain your place.'); }
+}
+
+async function retryKeep() {
+  if (!current?.keptNote || current.graded) return;
+  busy(true);
+  try {
+    await api('/api/retry-keep', {dig: current.dig, note: current.keptNote, why: $('why').value});
+    current.graded = true;
+    $('retryKeep').hidden = true;
+    $('keep').textContent = 'Kept ✓';
+    refreshStats();
+  } catch (e) { toast(e.message); }
+  busy(false);
+  if (current.graded) await doPile();
+}
+
+async function doPile(blind = current?.blind || false, resume = {}) {
+  if (current?.keptNote && !current.graded) return toast('Retry the saved note’s grade with K.');
+  if (current?.fromPile && !current.graded && blind === current.blind) {
+    toast('Grade this one first: K, M or S.');
+    return;
+  }
+  busy(true);
+  try {
+    const sample = blind ? JSON.parse(localStorage.getItem('blindSample') || 'null') : null;
+    const d = await api('/api/review', {card: resume.card, blind, sample});
+    if (blind && d.sample?.length) localStorage.setItem('blindSample', JSON.stringify(d.sample));
+    if (!d.dig) {
+      $('digResult').replaceChildren(el('p', 'muted', blind ? 'No cards left in this sample.' : 'Every saved dig has a grade.'));
+      current = null;
+      $('skipHint').textContent = 'skip & dig next';
+      try { localStorage.removeItem('reviewCard'); } catch {}
+    } else {
+      const row = d.dig;
+      current = {...row, tags: row.tags || [], files: row.files || [], fromPile: true, blind};
+      const card = showCard(row.sources || []);
+      showInsight(card, row);
+      if (blind) card.querySelector('.score').textContent = 'Blind review · score hidden';
+      card.querySelector('.extra').replaceChildren(el('p', 'muted',
+        (blind ? 'Blind sample' : 'Saved review') + ' · ' + d.left + ' left including this card. No model call.'));
+      if (resume.card === row.dig && resume.note) {
+        current.keptNote = resume.note;
+        $('why').value = resume.why || '';
+        $('keep').textContent = 'Note saved; grade not recorded';
+        $('retryKeep').hidden = false;
+      }
+      rememberReview();
+    }
+  } catch (e) { toast(e.message); }
+  busy(false);
+}
+$('pile').onclick = () => doPile(false);
+$('blind').onclick = () => doPile(true);
+$('retryKeep').onclick = retryKeep;
+
 // ---------- keyboard ----------
 // Typing in a field is never hijacked; only Cmd/Ctrl+Enter in the source box saves.
 document.addEventListener('keydown', e => {
@@ -343,27 +423,26 @@ document.addEventListener('keydown', e => {
     }
     return;
   }
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
-  const id = {d: 'dig', k: 'keep', m: 'maybe', s: 'skip', c: 'chain', f: 'filter'}[e.key.toLowerCase()];
+  if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+  const id = {d: 'dig', n: 'pile', b: 'blind', k: $('retryKeep').hidden ? 'keep' : 'retryKeep', m: 'maybe', s: 'skip', c: 'chain', f: 'filter'}[e.key.toLowerCase()];
   const b = id && $(id);
   if (b && !b.disabled) { e.preventDefault(); b.click(); }
 });
 
-// ---------- start-up: counter, and the last dig if it was never graded ----------
-(async () => {
-  refreshStats();
+// A restored card is always safe to grade without generating a new one.
+async function restoreReview() {
+  busy(true);
   try {
+    let resume;
+    try { resume = JSON.parse(localStorage.getItem('reviewCard')); } catch {}
+    if (resume?.card) return await doPile(Boolean(resume.blind), resume);
     const d = await getJSON('/api/last');
-    if (!d.dig || d.grade) return;
-    const row = d.dig;
-    current = {insight: row.insight, score: row.score, tags: row.tags, pair: row.pair,
-               files: row.files, dig: row.dig};
-    const card = showCard(row.sources);
-    showInsight(card, row);
-    card.querySelector('.extra').replaceChildren(
-      el('p', 'muted', 'Restored from your last session — grade it, or dig again.'));
-  } catch (e) { /* nothing to restore */ }
-})();
+    if (d.dig && !d.grade) await doPile(false, {card: d.dig.dig});
+  } catch (e) { toast(e.message); }
+  finally { busy(false); }
+}
+refreshStats();
+restoreReview();
 </script>
 </body>
 </html>

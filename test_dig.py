@@ -205,6 +205,24 @@ def test_logged_dig_and_ledger(tmp):
         server.traceback.print_exc = real_print
 
 
+def test_next_ungraded_is_best_first(tmp):
+    """The pile: the highest-scored dig nobody has graded, newest on a tie, unscored last."""
+    server.LEDGER = tmp / "digs.jsonl"
+    assert server.ledger_next() == {"dig": None, "left": 0}
+    for dig, score in (("a" * 12, 6), ("b" * 12, 8), ("c" * 12, None), ("d" * 12, 8), ("e" * 12, 9)):
+        server.ledger_add({"dig": dig, "insight": f"insight {dig[0]}", "score": score})
+    order = []
+    while True:
+        nxt = server.ledger_next()
+        if not nxt["dig"]:
+            break
+        assert nxt["left"] == 5 - len(order), nxt
+        order.append(nxt["dig"]["dig"][0])
+        server.grade_dig(nxt["dig"]["dig"], "maybe")
+    assert order == ["e", "d", "b", "a", "c"], order
+    assert server.ledger_next() == {"dig": None, "left": 0}
+
+
 def test_dig_stops_when_over_budget():
     seen = script("first", judge(5, "second"), judge(9))
     real = server.DIG_BUDGET
@@ -299,6 +317,8 @@ def main():
         test_logged_dig_and_ledger(Path(d))
     with tempfile.TemporaryDirectory() as d:
         test_vault_parent_must_exist(Path(d))
+    with tempfile.TemporaryDirectory() as d:
+        test_next_ungraded_is_best_first(Path(d))
     test_slugify()
     with tempfile.TemporaryDirectory() as d:
         test_atomic_write(Path(d))

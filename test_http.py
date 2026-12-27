@@ -181,6 +181,8 @@ def main(tmp):
         assert row["rounds"] == [9] and last["grade"] is None, row
         status, st = get(base, "/api/stats")
         assert st["digs"] == 3 and st["graded"] == 0 and st["target"] == server.GATE, st
+        status, nxt = get(base, "/api/next")   # the pile: read from the ledger, no model call
+        assert status == 200 and nxt["left"] == 3 and nxt["dig"]["dig"] in (dug["dig"], ch2["dig"]), nxt
 
         status, g = post(base, "/api/grade", {"dig": dug["dig"], "grade": "skip", "why": "obvious\nx"})
         assert status == 200 and g["skip"] == 1 and g["graded"] == 1, g

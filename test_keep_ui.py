@@ -19,7 +19,7 @@ const busy = source.match(/^function busy\(v\) \{[\s\S]*?^\}/m)?.[0];
 const keep = source.match(/^async function doKeep\(\) \{[\s\S]*?^\}/m)?.[0];
 assert.ok(busy && keep, 'actual busy/doKeep callbacks must be available');
 
-const ids = ['dig', 'save', 'why', 'keep', 'maybe', 'skip', 'chain', 'filter'];
+const ids = ['retryKeep', 'dig', 'save', 'why', 'keep', 'maybe', 'skip', 'chain', 'filter'];
 const controls = Object.fromEntries(ids.map(id => [id, {
   disabled: false, textContent: id === 'keep' ? 'Keep (K)' : '', title: '',
   value: id === 'why' ? 'A useful reason.' : '',
@@ -33,7 +33,7 @@ if (scenario === 'partial') Object.assign(response, {
 const requests = [];
 let calls = 0, stats = 0, message = '';
 const context = vm.createContext({
-  current,
+  current, rememberReview: () => {},
   $: id => controls[id],
   toast: text => { message = text; },
   refreshStats: () => { stats++; },

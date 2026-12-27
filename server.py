@@ -538,6 +538,79 @@ def ledger_last():
     return {"dig": row, "grade": g["grade"] if g else None}
 
 
+def ledger_next():
+    """The best dig nobody has graded: highest self-rated score first, newest on a tie,
+    unscored last. Reads the ledger only, so working through the pile costs nothing."""
+    digs, grades = ledger_state()
+    waiting = [row for key, row in digs.items() if key not in grades]
+    if not waiting:
+        return {"dig": None, "left": 0}
+    def rank(pair):
+        score = pair[1].get("score")
+        return (score if isinstance(score, (int, float)) else -1, pair[0])
+    return {"dig": max(enumerate(waiting), key=rank)[1], "left": len(waiting)}
+
+
+def review_cards(card=None, sample=None, blind=False):
+    """Resume an exact ungraded card or a fixed, score-stratified local sample."""
+    digs, grades = ledger_state()
+    if card is not None and (not isinstance(card, str) or not DIG_ID.fullmatch(card)):
+        raise BadRequest("invalid review card")
+    if blind:
+        if sample is None:
+            buckets = [[], [], [], []]
+            for key, row in digs.items():
+                if key in grades or not DIG_ID.fullmatch(key):
+                    continue
+                score = row.get("score")
+                group = 3 if not isinstance(score, (int, float)) else 0 if score <= 4 else 1 if score <= 7 else 2
+                buckets[group].append(key)
+            rng = random.SystemRandom()
+            for bucket in buckets:
+                rng.shuffle(bucket)
+            sample = []
+            while any(buckets) and len(sample) < GATE:
+                rng.shuffle(buckets)
+                sample.extend(bucket.pop() for bucket in buckets if bucket)
+            sample = sample[:GATE]
+            rng.shuffle(sample)
+        if not isinstance(sample, list) or len(sample) > GATE or not all(
+                isinstance(key, str) and DIG_ID.fullmatch(key) for key in sample):
+            raise BadRequest("invalid review sample")
+        waiting = [key for key in sample if key in digs and key not in grades]
+    else:
+        waiting = [key for key in digs if key not in grades]
+    if card in waiting:
+        row = digs[card]
+    elif blind:
+        row = digs[waiting[0]] if waiting else None
+    else:
+        return ledger_next()
+    return {"dig": row, "left": len(waiting), "sample": sample}
+
+
+def retry_keep(dig, note, why):
+    """Repair only the ledger. Never create or modify a vault note."""
+    if not DIG_ID.fullmatch(dig) or Path(note).name != note or not note.endswith(".md"):
+        raise BadRequest("invalid saved note")
+    path = vault_dir() / note
+    if path.is_symlink() or not path.is_file():
+        raise NotReady("Check the saved note in the vault before retrying.")
+    with path.open(encoding="utf-8") as handle:
+        header = handle.read(8192).split("\n---\n", 1)[0].splitlines()
+    if not header or header[0] != "---" or f"dig: {dig}" not in header:
+        raise BadRequest("note does not match this dig")
+    digs, grades = ledger_state()
+    if dig not in digs:
+        raise NoSuchSource("no such dig")
+    if dig in grades:
+        if grades[dig].get("note") == note and grades[dig]["grade"] == "keep":
+            return
+        raise NotReady("This dig already has another grade. Reload to check.")
+    ledger_add({"dig": dig, "grade": "keep", "note": note, "why": clean_why(why),
+                "ts": time.strftime("%Y-%m-%dT%H:%M:%S")})
+
+
 def clean_why(why):
     """The optional one-line reason that travels with a grade."""
     if not isinstance(why, str):
@@ -618,6 +691,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(ledger_stats())
         elif self.path == "/api/last":
             self._json(ledger_last())
+        elif self.path == "/api/next":
+            self._json(ledger_next())
         else:
             self._json({"error": "not found"}, 404)
 
@@ -715,6 +790,11 @@ class Handler(BaseHTTPRequestHandler):
                             "Do not save another copy; check the server terminal."
                         ))
                 self._json(result)
+            elif self.path == "/api/review":
+                self._json(review_cards(body.get("card"), body.get("sample"), body.get("blind") is True))
+            elif self.path == "/api/retry-keep":
+                retry_keep(need(body, "dig"), need(body, "note"), body.get("why", ""))
+                self._json({"ok": True})
             elif self.path == "/api/grade":
                 grade_dig(need(body, "dig"), need(body, "grade"), body.get("why", ""))
                 self._json({"ok": True, **ledger_stats()})
