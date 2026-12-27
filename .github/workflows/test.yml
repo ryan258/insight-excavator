@@ -2,7 +2,7 @@ name: self-checks
 on: [push, pull_request]
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # pinned 2026-12-26: ubuntu-latest moved to 26.04, which has no build of this Python
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
