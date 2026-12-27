@@ -72,14 +72,22 @@ Off by default for that reason.
   Obsidian shows them as unresolved; use `sources:` to trace a note. Note creation is
   durable: if appending to `digs.jsonl` encounters an error, the saved note remains
   intact without duplicating notes or claiming a phantom grade.
-- **Grade** — every dig is written to `digs.jsonl` (pair, rounds, scores, models,
-  tokens, cost) whether or not you keep it, so a refresh never loses one: the last
-  ungraded dig is restored on load. **Keep**, **Maybe** and **Skip** are the three
-  grades; the counter at the top reads "n of 30 graded", the roadmap's gate before
-  the next feature is built. A one-line "why" box beside the buttons is saved with the
-  grade. Skip also digs the next pair.
-- **Keys** — `D` dig · `K` keep · `M` maybe · `S` skip & dig next · `C` chain ·
-  `F` filter · `Cmd/Ctrl+Enter` saves the source box. Keys are ignored while you type.
+- **Grade** — K keeps a vault note, M records Maybe and S records Skip. Add an
+  optional reason first. On a fresh generated card S starts another dig. On
+  restored or saved cards all three advance through existing work for free.
+  After a partial Keep, K retries only the grade against the existing note.
+- **Next ungraded (N)** — review highest self-rated scores first, newest on
+  ties, unscored last. **Blind review (B)** instead fixes a mixed sample of up
+  to 30 ungraded cards across scores 1–4, 5–7, 8–10 and unscored. It shuffles
+  the sample and hides scores. The overall counter counts all grades, while
+  the card shows how many remain in this review. This sample compares bands,
+  so its raw keep rate does not estimate the whole collection.
+- The browser remembers the card ID, sample IDs and any pending Keep filename
+  and reason locally. Use the same browser and address to resume. Clearing
+  browser storage loses that bookmark. Saved grades remain in `digs.jsonl`.
+  A restored card always uses saved review. Dig (D), Chain (C), Filter (F)
+  and saving a source (Cmd/Ctrl+Enter) can call a model. Letter shortcuts
+  pause while typing.
 - **Chain** — digs the current insight against a third source from a tag not already
   in the pair.
 - **Filter** — runs the insight through the three gates, pass/fail each:
@@ -172,6 +180,7 @@ with `python3 <file>`. CI runs `make test` on every push.
 | `test_http.py` | Every endpoint including grading and the ledger, status codes (400/404/409/502), request bounds, and the cross-origin guard |
 | `test_import.py` | The export parsers and their documented traps |
 | `test_keep.py` | Vault notes and tag-weighted sampling |
+| `test_review.py` | Mixed sample, exact resume, grade-only repair and saved-card callbacks with model calls forbidden |
 | `test_keep_ui.py` | Headless Node checks of index.html Keep and busy callbacks under normal, partial ledger failure, request failure, and retry |
 | `test_history.py` | History message whitelist, compressed archives, photo exclusions, continuation merging, immutable sources, exact evidence quotes, and pair selection |
 

@@ -281,10 +281,11 @@ burst-sized package, in this order:
 Phase 1 → Phase 2 → review fixes → **use it for a couple of weeks** → let real usage
 decide what the backlog above should be.
 
-**Next action:** run 30 digs against the real corpus, grade each (K / M / S; the counter
-at the top of the page tracks it), keep the ones you would be annoyed to lose, and turn
-one into a published piece. That is
-the project's own "done when", and it has not happened yet.
+**Next action** — press B to grade a mixed sample from the existing ledger.
+Record usefulness before looking at the score. Compare keep rates by score band
+and note one idea that changed a real decision. Count the sample separately
+from prior grades. Skip new generation for this exercise. Publishing a kept
+piece remains Ryan’s separate decision and the final part of the gate.
 
 One caveat: the model has changed twice since the measurements in the research docs.
 `config.json` now points at `deepseek/deepseek-v4-flash-0731`; the 12 digs behind
